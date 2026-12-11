@@ -1,0 +1,52 @@
+name: Full CI/CD Pipeline
+
+on:
+push:
+branches: [ dev, pre-release, main ]
+pull_request:
+branches: [ pre-release, main ]
+
+jobs:
+test:
+runs-on: self-hosted
+steps:
+  - name: Checkout code
+    uses: actions/checkout@v4
+
+  - name: Run Unit Tests
+    run: python -m unittest test_app.py
+
+deploy:
+needs: test
+if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+runs-on: self-hosted
+env:
+  PROD_DIR: "C:\\CICD_Demo\\Production"
+  BACKUP_DIR: "C:\\CICD_Demo\\Production_backup"
+
+steps:
+  - name: Checkout main code
+    uses: actions/checkout@v4
+
+  - name: Backup & Deploy
+    shell: powershell
+    run: |
+      if (!(Test-Path $env:PROD_DIR)) { New-Item -ItemType Directory -Path $env:PROD_DIR | Out-Null }
+      if (Test-Path $env:BACKUP_DIR) { Remove-Item $env:BACKUP_DIR -Recurse -Force }
+      Copy-Item -Path $env:PROD_DIR -Destination $env:BACKUP_DIR -Recurse
+      Copy-Item -Path "app.py" -Destination "$env:PROD_DIR\app.py" -Force
+
+  - name: Smoke Test, Start & Rollback
+    shell: powershell
+    run: |
+      python "$env:PROD_DIR\app.py" --smoke
+      if ($LASTEXITCODE -eq 0) {
+        Write-Host "Smoke Test PASSED! Starting application..."
+        python "$env:PROD_DIR\app.py"
+      } else {
+        Write-Host "Smoke Test FAILED! Rolling back..."
+        Remove-Item $env:PROD_DIR -Recurse -Force
+        Move-Item -Path $env:BACKUP_DIR -Destination $env:PROD_DIR
+        python "$env:PROD_DIR\app.py"
+        exit 1
+      }
